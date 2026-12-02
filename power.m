@@ -1,0 +1,8 @@
+ WRITE 2**3,!
+ WRITE 2**10,!
+ WRITE 2**-1,!
+ WRITE 4**0.5,!
+ WRITE 2+3**2,!
+ WRITE 2**3**2,!
+ WRITE -2**2,!
+ WRITE 0.85**2*100,!

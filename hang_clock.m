@@ -1,0 +1,12 @@
+ WRITE $P($H,",",1)>67000,!
+ WRITE $P($H,",",2)'<0,!
+ SET a=$P($H,",",2)
+ HANG 1
+ SET b=$P($H,",",2)
+ WRITE b>a,!
+ IF 1
+ WRITE $TEST,!
+ IF 0
+ WRITE $T,!
+ HANG 0
+ WRITE "ok",!

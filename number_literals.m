@@ -1,0 +1,12 @@
+ WRITE 007,!
+ WRITE 1.50,!
+ WRITE 0.5,!
+ WRITE .5,!
+ WRITE -0,!
+ WRITE "007",!
+ WRITE 007=7,!
+ WRITE "007"=7,!
+ SET a(007)="x"
+ WRITE a(7),!
+ WRITE 0100000,!
+ WRITE 1000,!
