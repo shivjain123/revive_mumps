@@ -53,12 +53,23 @@ static List<String> writeToJava(String argText) {
     List<String> out = new ArrayList<>();
     for (String a : splitArgs(argText)) {
         a = a.trim();
-        if (a.equals("!")) {
-            out.add("System.out.println();");
+        while (a.startsWith("!") || a.startsWith("#")) {      // format controls can be stuck together: !!, !#, !?5
+            out.add(a.startsWith("!") ? "MOut.newline();" : "MOut.formFeed();");
+            a = a.substring(1).trim();
+        }
+        if (a.isEmpty()) continue;
+        if (a.startsWith("?")) {                               // ?n: move to column n
+            String n = operandToJava(a.substring(1));
+            if (n == null) return null;
+            out.add("MOut.tab(" + n + ");");
+        } else if (a.startsWith("*")) {                        // *n: the character with code n
+            String n = operandToJava(a.substring(1));
+            if (n == null) return null;
+            out.add("MOut.print(MValue.chr(" + n + "));");
         } else {
             String v = operandToJava(a);
             if (v == null) return null;
-            out.add("System.out.print(" + v + ");");
+            out.add("MOut.print(" + v + ");");
         }
     }
     return out;
@@ -89,6 +100,8 @@ static String applyOp(String op, String l, String r) {
         case "#" -> "MValue.mod(" + l + ", " + r + ")";
         case "_" -> "MValue.concat(" + l + ", " + r + ")";
         case "[" -> "MValue.contains(" + l + ", " + r + ")";
+        case "]" -> "MValue.follows(" + l + ", " + r + ")";
+        case "']" -> "MValue.not(MValue.follows(" + l + ", " + r + "))";
         case "'[" -> "MValue.not(MValue.contains(" + l + ", " + r + "))";
         case "**" -> "MValue.pow(" + l + ", " + r + ")";
         case "=" -> "MValue.eq(" + l + ", " + r + ")";
@@ -126,13 +139,13 @@ static String operandToJava(String a) {
         String op = null;
         int len = 1;
         if (haveLeft) {
-            if (c == '\'' && i + 1 < a.length() && "=<>&!?[".indexOf(a.charAt(i + 1)) >= 0) {
+            if (c == '\'' && i + 1 < a.length() && "=<>&!?[]".indexOf(a.charAt(i + 1)) >= 0) {
                 op = "'" + a.charAt(i + 1);
                 len = 2;
             } else if (c == '*' && i + 1 < a.length() && a.charAt(i + 1) == '*') {
                 op = "**";
                 len = 2;
-            } else if ("+-*/\\#_=<>&!?[".indexOf(c) >= 0 && !(c == '&' && i > 0 && a.charAt(i - 1) == '$')) {
+            } else if ("+-*/\\#_=<>&!?[]".indexOf(c) >= 0 && !(c == '&' && i > 0 && a.charAt(i - 1) == '$')) {
                 op = String.valueOf(c);
             }
         }
@@ -176,7 +189,7 @@ static String atomToJava(String a) {
     if (a.equalsIgnoreCase("$ZB")) return "Terminal.zb()";
     if (a.equalsIgnoreCase("$P") || a.equalsIgnoreCase("$PRINCIPAL")) return "Terminal.principal()";
     Matcher cm = CALL_EXPR.matcher(a);
-    if (cm.matches()) return callToJava(cm.group(1), cm.group(2), true);
+    if (cm.matches()) return callToJava(cm.group(1), cm.group(3), cm.group(2), true);
     Matcher fm = FUNC_EXPR.matcher(a);
     if (fm.matches()) return functionToJava(fm.group(1), fm.group(2));
     if (a.startsWith("\"") || NUMBER.matcher(a).matches()) return valueToJava(a);
@@ -244,17 +257,61 @@ static List<String> translateCommand(String line) {
                 out.add(ec + ";");
                 continue;
             }
-            Matcher im = DO_ITEM.matcher(item.trim());
+            String doItem = item.trim(), doCond = null;
+            int dcol = findOutside(doItem, ":");
+            if (dcol >= 0) {
+                doCond = conditionToJava(doItem.substring(dcol + 1));
+                if (doCond == null) return null;
+                doItem = doItem.substring(0, dcol);
+            }
+            Matcher im = DO_ITEM.matcher(doItem);
             if (!im.matches()) return null;
-            String call = callToJava(im.group(1), im.group(2), false);
+            String call = callToJava(im.group(1), im.group(3), im.group(2), false);
             if (call == null) return null;
-            out.add(call + ";");
+            out.add(doCond == null ? call + ";" : "if (" + doCond + ") { " + call + "; }");
+        }
+        return out;
+    }
+    Matcher gm = Pattern.compile("^(?:GOTO|G)\\s+(.+)$", Pattern.CASE_INSENSITIVE).matcher(line);
+    if (gm.matches()) {                               // GOTO a:cond,b:cond,c: the first target whose condition is true; none true means carry on
+        for (String q : quitStack) {
+            if (q.startsWith("break _blk")) {
+                System.err.println("  note: GOTO inside a dot block is not translated yet");
+                return null;
+            }
+        }
+        List<String> out = new ArrayList<>();
+        for (String item : splitArgs(gm.group(1))) {
+            item = item.trim();
+            String cond = null;
+            int c = findOutside(item, ":");
+            if (c >= 0) {
+                cond = conditionToJava(item.substring(c + 1));
+                if (cond == null) return null;
+                item = item.substring(0, c).trim();
+            }
+            Matcher tm = Pattern.compile("^([A-Za-z%][A-Za-z0-9]*)(?:\\^([A-Za-z%][A-Za-z0-9]*))?$").matcher(item);
+            if (!tm.matches()) return null;
+            String label = tm.group(1), routine = tm.group(2);
+            List<String> ps = routine == null ? labelParams.get(label) : routineLabels(routine).get(label);
+            if (ps == null) return null;
+            String keep = String.join(", ", Collections.nCopies(ps.size(), "MTree.KEEP"));
+            String jump = "return " + (routine == null ? "" : "R_" + routine + ".") + methodName(label)
+                + "(_wv" + (keep.isEmpty() ? "" : ", " + keep) + ");";
+            if (cond == null) {
+                out.add("if (true) " + jump);
+                break;
+            }
+            out.add("if (" + cond + ") { " + jump + " }");
         }
         return out;
     }
     Matcher qv = QUIT_VAL.matcher(line);
     if (qv.matches()) {
-        if (!quitStack.isEmpty()) return null;    // QUIT with a value: only at the label level for now
+        if (!quitStack.isEmpty()) {
+            System.err.println("  note: QUIT with a value inside a FOR loop or dot block is an error in GT.M (QUITARGUSE), so it is not translated");
+            return null;
+        }    
         String e = operandToJava(qv.group(1));
         return e == null ? null : List.of("return " + e + ";");
     }
@@ -306,6 +363,26 @@ static List<String> translateCommand(String line) {
             out.add("}");
             return out;
         }
+        if (spec.size() == 2) {
+            String start2 = operandToJava(spec.get(0));
+            String step2 = operandToJava(spec.get(1));
+            quitStack.push("break;");
+            List<String> body2 = translateLine(rest.substring(sp).trim());
+            quitStack.pop();
+            if (start2 == null || step2 == null || body2 == null) return null;
+            int n2 = ++loopCount;
+            String v2 = jq(fr.group(1));
+            List<String> out2 = new ArrayList<>();
+            out2.add("{");
+            out2.add("    String _step" + n2 + " = " + step2 + ";");
+            out2.add("    loc.set(" + v2 + ", " + start2 + ");");
+            out2.add("    while (true) {");
+            for (String b : body2) out2.add("        " + b);
+            out2.add("        loc.set(" + v2 + ", MValue.add(loc.get(" + v2 + "), _step" + n2 + "));");
+            out2.add("    }");
+            out2.add("}");
+            return out2;
+        }
         if (spec.size() != 3) return null;   // only start:step:end for now
         String start = operandToJava(spec.get(0));
         String step = operandToJava(spec.get(1));
@@ -338,6 +415,7 @@ static List<String> translateCommand(String line) {
         out.add("}");
         return out;
     }
+    if (line.matches("(?i)^(?:KILL|K)$")) return List.of("loc.killAll();");
     Matcher kl = Pattern.compile("^(?:KILL|K)\\s+(.*)$", Pattern.CASE_INSENSITIVE).matcher(line);
     if (kl.matches()) {                               // KILL name or name(subs): removes it and everything under it
         List<String> out = new ArrayList<>();
@@ -417,11 +495,11 @@ static List<String> translateCommand(String line) {
         List<String> out = new ArrayList<>();
         for (String item : splitArgs(rd.group(1))) {
             item = item.trim();
-            if (item.equals("!")) { out.add("System.out.println();"); continue; }
+            if (item.equals("!")) { out.add("MOut.newline();"); continue; }
             if (item.startsWith("\"")) {              // a prompt to print before reading
                 String v = operandToJava(item);
                 if (v == null) return null;
-                out.add("System.out.print(" + v + ");");
+                out.add("MOut.print(" + v + ");");
                 continue;
             }
             boolean oneChar = item.startsWith("*");
@@ -492,6 +570,8 @@ static List<String> translateCommand(String line) {
 }
 
 static int loopCount = 0;
+static boolean lenient = false;
+static Map<String, Integer> labelLine = new LinkedHashMap<>();
 
 // split on one separator char, but not inside quotes or parentheses
 static List<String> splitOn(String s, char sep) {
@@ -532,19 +612,6 @@ static String storeFor(String name) {
     return null;
 }
 
-// true if every subscript is a plain number or a quoted string
-static boolean literalSubscripts(String name) {
-    int p = name.indexOf('(');
-    if (p < 0) return true;
-    String inner = name.substring(p + 1, name.lastIndexOf(')'));
-    for (String sub : splitArgs(inner)) {
-        sub = sub.trim();
-        boolean quoted = sub.length() >= 2 && sub.startsWith("\"") && sub.endsWith("\"");
-        if (!quoted && !NUMBER.matcher(sub).matches()) return false;
-    }
-    return true;
-}
-
 // SET a=1,b=2 and SET (a,b)=0 ; null if anything in it isn't supported yet
 static List<String> setToJava(String argText) {
     List<String> out = new ArrayList<>();
@@ -565,6 +632,19 @@ static List<String> setToJava(String argText) {
             String xp = operandToJava(ea.get(1));
             if (xk == null || xp == null) return null;
             out.add(xs + ".set(" + xk + ", MValue.setExtract(" + xs + ".getOr(" + xk + ", \"\"), " + xp + ", " + val + "));");
+            continue;
+        }
+        Matcher px = Pattern.compile("^\\$(?:P|PIECE)\\((.*)\\)$", Pattern.CASE_INSENSITIVE).matcher(lhs);
+        if (px.matches()) {                       // SET $PIECE(var,delim,n)=value: replace that one piece
+            List<String> pa = splitArgs(px.group(1));
+            if (pa.size() != 3) return null;      // the from,to form: not supported yet
+            String ref = pa.get(0).trim();
+            String pst = storeFor(ref);
+            String pk = pst == null ? null : keyToJava(ref);
+            String pd = operandToJava(pa.get(1));
+            String pn = operandToJava(pa.get(2));
+            if (pk == null || pd == null || pn == null) return null;
+            out.add(pst + ".set(" + pk + ", MValue.setPiece(" + pst + ".getOr(" + pk + ", \"\"), " + pd + ", " + pn + ", " + val + "));");
             continue;
         }
         List<String> targets = (lhs.startsWith("(") && lhs.endsWith(")"))
@@ -684,6 +764,7 @@ static List<String> translateOne(Src s, List<Src> kids) {
         System.err.println("Line " + s.no() + ": not supported yet: " + s.text());
         errors++;
         out.add("// NOT SUPPORTED YET");
+        if (lenient) out.add("if (true) throw new IllegalStateException(" + jq("<NOTTRANSLATED> M line " + s.no() + ": " + s.text()) + ");");
     } else {
         out.addAll(st);
     }
@@ -704,8 +785,8 @@ static List<String> translateLines(List<Src> lines) {
     return out;
 }
 
-static final Pattern DO_ITEM = Pattern.compile("^([A-Za-z%][A-Za-z0-9]*)(?:\\((.*)\\))?$");
-static final Pattern CALL_EXPR = Pattern.compile("^\\$\\$([A-Za-z%][A-Za-z0-9]*)(?:\\((.*)\\))?$");
+static final Pattern DO_ITEM = Pattern.compile("^([A-Za-z%][A-Za-z0-9]*)(?:\\^([A-Za-z%][A-Za-z0-9]*))?(?:\\((.*)\\))?$");
+static final Pattern CALL_EXPR = Pattern.compile("^\\$\\$([A-Za-z%][A-Za-z0-9]*)(?:\\^([A-Za-z%][A-Za-z0-9]*))?(?:\\((.*)\\))?$");
 static final Pattern QUIT_VAL = Pattern.compile("^(?:QUIT|Q)\\s+(.+)$", Pattern.CASE_INSENSITIVE);
 static final Pattern LABEL_LINE = Pattern.compile(
     "^([A-Za-z%][A-Za-z0-9]*)(?:\\(([^)]*)\\))?(?:\\s+(.*))?$");
@@ -723,9 +804,12 @@ static List<String> parseParams(String s) {
 }
 
 // Java call for label(args); missing arguments become null; null result if unsupported
-static String callToJava(String label, String argText, boolean wantValue) {
-    List<String> params = labelParams.get(label);
-    if (params == null) return null;
+static String callToJava(String label, String argText, String routine, boolean wantValue) {
+    List<String> params = routine == null ? labelParams.get(label) : routineLabels(routine).get(label);
+    if (params == null) {
+    if (routine != null) System.err.println(" label " + label + " not found in routine " + routine + ".m");
+    return null;
+    }
     List<String> args = new ArrayList<>();
     if (argText != null && !argText.trim().isEmpty()) {
         for (String a : splitArgs(argText)) {
@@ -746,7 +830,7 @@ static String callToJava(String label, String argText, boolean wantValue) {
     }
     if (args.size() > params.size()) return null;
     while (args.size() < params.size()) args.add("null");
-    return methodName(label) + "(" + wantValue + (args.isEmpty() ? "" : ", " + String.join(", ", args)) + ")";
+    return (routine == null ? "" : "R_" + routine + ".") + methodName(label) + "(" + wantValue + (args.isEmpty() ? "" : ", " + String.join(", ", args)) + ")";
 }
 
 // Java expression for a variable's key text; null if a subscript isn't supported yet
@@ -791,6 +875,56 @@ static String functionToJava(String name, String argText) {
     String fn = name.toUpperCase();
     if (fn.equals("S") || fn.equals("SELECT")) return selectToJava(raw);
 
+    if (fn.equals("T") || fn.equals("TEXT")) {
+        if (raw.size() != 1) return null;
+        Matcher tm = Pattern.compile("^([A-Za-z%][A-Za-z0-9]*)?(?:\\+([^\\^]+))?(?:\\^([A-Za-z%][A-Za-z0-9]*))?$").matcher(raw.get(0).trim());
+        if (!tm.matches() || (tm.group(1) == null && tm.group(2) == null)) return null;
+        String off = tm.group(2) == null ? "\"0\"" : operandToJava(tm.group(2));
+        if (off == null) return null;
+        String cls = tm.group(3) == null ? "" : "R_" + tm.group(3) + ".";
+        return "MValue.text(" + cls + "_SRC, " + cls + "_LBL, " + jq(tm.group(1) == null ? "" : tm.group(1)) + ", " + off + ")";
+    }
+
+    if (fn.equals("NA") || fn.equals("NAME")) {
+        if (raw.size() != 1 && raw.size() != 2) return null;
+        String ref = raw.get(0).trim();
+        boolean global = GLOBAL_REF.matcher(ref).matches();
+        if (!global && !LOCAL_REF.matcher(ref).matches()) return null;
+        String key = keyToJava(ref);
+        if (key == null) return null;
+        String store = global ? "db" : "loc";
+        if (raw.size() == 1) return store + ".nameOf(" + key + ")";
+        String cnt = operandToJava(raw.get(1));
+        return cnt == null ? null : store + ".nameOf(" + key + ", " + cnt + ")";
+    }
+
+    if (fn.equals("N") || fn.equals("NEXT")) {
+        if (raw.size() != 1) return null;
+        String ref = raw.get(0).trim();
+        boolean global = GLOBAL_REF.matcher(ref).matches();
+        if (!global && !LOCAL_REF.matcher(ref).matches()) return null;
+        String key = keyToJava(ref);
+        return key == null ? null : (global ? "db" : "loc") + ".next(" + key + ")";
+    }
+
+    if (fn.equals("Q") || fn.equals("QUERY")) {
+        if (raw.size() != 1) return null;
+        String ref = raw.get(0).trim();
+        boolean global = GLOBAL_REF.matcher(ref).matches();
+        if (!global && !LOCAL_REF.matcher(ref).matches()) return null;
+        String key = keyToJava(ref);
+        return key == null ? null : (global ? "db" : "loc") + ".query(" + key + ")";
+    }
+
+    if (fn.equals("D") || fn.equals("DATA")) {
+        if (raw.size() != 1) return null;
+        String ref = raw.get(0).trim();
+        boolean global = GLOBAL_REF.matcher(ref).matches();
+        if (!global && !LOCAL_REF.matcher(ref).matches()) return null;
+        String key = keyToJava(ref);
+        return key == null ? null : (global ? "db" : "loc") + ".dataStatus(" + key + ")";
+    }
+
     if (fn.equals("G") || fn.equals("GET") || fn.equals("O") || fn.equals("ORDER")) {
         String ref = raw.get(0).trim();
         boolean global = GLOBAL_REF.matcher(ref).matches();
@@ -824,6 +958,10 @@ static String functionToJava(String name, String argText) {
         case "ZCH", "ZCHAR" -> n >= 1 ? "MValue.zchar(" + j + ")" : null;
         case "ZM", "ZMESSAGE" -> n == 1 ? "MValue.zmessage(" + j + ")" : null;
         case "ZBITAND" -> n == 2 ? "MValue.zbitand(" + j + ")" : null;
+        case "TR", "TRANSLATE" -> n == 2 || n == 3 ? "MValue.translate(" + j + ")" : null;
+        case "F", "FIND" -> n == 2 || n == 3 ? "MValue.find(" + j + ")" : null;
+        case "J", "JUSTIFY" -> n == 2 || n == 3 ? "MValue.justify(" + j + ")" : null;
+        case "FN", "FNUMBER" -> n == 2 || n == 3 ? "MValue.fnumber(" + j + ")" : null;
         case "R", "RANDOM" -> n == 1 ? "MValue.random(" + j + ")" : null;
         default -> null;
     };
@@ -941,12 +1079,41 @@ static String canonNumber(String v) {
     return s;
 }
 
+
+static Path inputDir = Path.of(".");
+static Map<String, Map<String, List<String>>> routineCache = new HashMap<>();
+
+// the labels (and their parameter names) of routine.m, read from the input file's folder
+static Map<String, List<String>> routineLabels(String routine) {
+    return routineCache.computeIfAbsent(routine, r -> {
+        Map<String, List<String>> found = new HashMap<>();
+        Path f = inputDir.resolve(r + ".m");
+        if (!Files.exists(f)) {
+            System.err.println("  routine file not found: " + f);
+            return found;
+        }
+        try {
+            for (String raw : Files.readAllLines(f)) {
+                if (raw.isEmpty() || Character.isWhitespace(raw.charAt(0)) || raw.charAt(0) == ';') continue;
+                Matcher lm = LABEL_LINE.matcher(stripComment(raw).trim());
+                if (!lm.matches()) continue;
+                List<String> ps = parseParams(lm.group(2));
+                if (ps != null) found.put(lm.group(1), ps);
+            }
+        } catch (java.io.IOException e) {
+            System.err.println("  cannot read " + f);
+        }
+        return found;
+    });
+}
+
 void main(String[] args) throws Exception {
     if (args.length < 2) {
         System.err.println("Usage: java Translator.java <input.m> <Output.java>");
         return;
     }
-    List<String> lines = Files.readAllLines(Path.of(args[0]));
+    lenient = args.length > 2 && args[2].equals("--lenient");
+    inputDir = Path.of(args[0]).toAbsolutePath().getParent(); List<String> lines = Files.readAllLines(Path.of(args[0]));
     String cls = Path.of(args[1]).getFileName().toString().replace(".java", "");
 
     // a line starting in column 1 is a label: name, optional (params), optional code after it
@@ -959,7 +1126,7 @@ void main(String[] args) throws Exception {
         Matcher lm = LABEL_LINE.matcher(s.text());
         List<String> ps = (colOne && lm.matches()) ? parseParams(lm.group(2)) : null;
         if (ps != null) {
-            labelParams.put(lm.group(1), ps);
+            labelParams.put(lm.group(1), ps); labelLine.putIfAbsent(lm.group(1), i);
             if (lm.group(2) == null && lm.group(3) != null && !lm.group(3).isBlank()
                     && COMMAND_WORDS.contains(lm.group(1).toUpperCase())) {
                 System.err.println("Line " + (i + 1) + ": warning: \"" + lm.group(1)
@@ -1000,7 +1167,7 @@ void main(String[] args) throws Exception {
     Path reviewFile = Path.of(args[1] + ".review.txt");
     Files.writeString(reviewFile, review.toString());
 
-    if (errors > 0) {
+    if (errors > 0 && !lenient) {
         System.err.println((total - errors) + " of " + total + " lines translated, "
             + errors + " not supported, so no program was written.");
         System.err.println("Translated lines are in " + reviewFile);
@@ -1009,8 +1176,16 @@ void main(String[] args) throws Exception {
 
     StringBuilder out = new StringBuilder();
     out.append("public class ").append(cls).append(" {\n");
-    out.append("    static MTree db = new MTree();\n");
-    out.append("    static MTree loc = new MTree();\n\n");
+    out.append("    static MTree db = MStore.db;\n");
+    out.append("    static MTree loc = MStore.loc;\n\n");
+    out.append("    static final String[] _SRC = {\n");
+    for (String l : lines) out.append("        ").append(jq(l)).append(",\n");
+    out.append("    };\n");
+    out.append("    static final java.util.Map<String, Integer> _LBL = new java.util.HashMap<>();\n");
+    out.append("    static {\n");
+    for (Map.Entry<String, Integer> e : labelLine.entrySet())
+        out.append("        _LBL.put(").append(jq(e.getKey())).append(", ").append(e.getValue()).append(");\n");
+    out.append("    }\n\n");
     List<String> names = new ArrayList<>(methods.keySet());
     for (int k = 0; k < names.size(); k++) {
         String nm = names.get(k);

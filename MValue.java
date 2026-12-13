@@ -147,6 +147,98 @@ public class MValue {
     // M's $TEST: the result of the last IF that had a condition
     public static boolean test = false;
 
+    // $TRANSLATE(s,from,to): each char found in from becomes the char at the same spot in to, or is deleted if to is shorter
+    public static String translate(String s, String from) { return translate(s, from, ""); }
+    public static String translate(String s, String from, String to) {
+        s = str(s); from = str(from); to = str(to);
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < s.length(); k++) {
+            char c = s.charAt(k);
+            int i = from.indexOf(c);
+            if (i < 0) sb.append(c);
+            else if (i < to.length()) sb.append(to.charAt(i));
+        }
+        return sb.toString();
+    }
+
+    // $FNUMBER(n,codes[,decimals]): codes are "," commas, "+" plus sign, "-" hide minus, "T" trailing sign, "P" parentheses
+    public static String fnumber(String s, String codes) { return fnumberOf(s, codes, -1); }
+    public static String fnumber(String s, String codes, String decimals) {
+        int d = toNumber(decimals).intValue();
+        if (d < 0) throw new IllegalArgumentException("<FNUMARG> $FNUMBER decimals must not be negative");
+        return fnumberOf(s, codes, d);
+    }
+
+    private static String fnumberOf(String s, String codes, int d) {
+        codes = str(codes).toUpperCase();
+        for (char c : codes.toCharArray()) {
+            if ("+-,TP".indexOf(c) < 0) throw new IllegalArgumentException("<FNUMARG> $FNUMBER: unknown code " + c);
+        }
+        boolean plus = codes.contains("+"), noMinus = codes.contains("-");
+        boolean trail = codes.contains("T"), paren = codes.contains("P");
+        if ((paren && trail) || (plus && noMinus)) {
+            throw new IllegalArgumentException("<FNUMARG> $FNUMBER: these codes cannot be combined");
+        }
+        BigDecimal n = toNumber(s);
+        if (d >= 0) n = n.setScale(d, RoundingMode.HALF_UP);
+        boolean neg = n.signum() < 0;
+        String body = d >= 0 ? n.abs().toPlainString() : canon(n.abs());
+        if (codes.contains(",")) {
+            int dot = body.indexOf('.');
+            String ip = dot < 0 ? body : body.substring(0, dot);
+            String fp = dot < 0 ? "" : body.substring(dot);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < ip.length(); i++) {
+                if (i > 0 && (ip.length() - i) % 3 == 0) sb.append(',');
+                sb.append(ip.charAt(i));
+            }
+            body = sb + fp;
+        }
+        if (paren) return neg ? "(" + body + ")" : body + " ";
+        String sign = neg ? (noMinus ? "" : "-") : (plus ? "+" : "");
+        if (trail) return body + (sign.isEmpty() ? " " : sign);
+        return sign + body;
+    }
+
+    // $TEXT(label+offset): the source line; +n alone means line n of the routine; "" if there is no such line
+    public static String text(String[] src, java.util.Map<String, Integer> lbl, String label, String offset) {
+        int n = toNumber(offset).intValue();
+        int idx;
+        if (label.isEmpty()) {
+            idx = n - 1;
+        } else {
+            Integer b = lbl.get(label);
+            if (b == null) return "";
+            idx = b + n;
+        }
+        return idx < 0 || idx >= src.length ? "" : src[idx];
+    }
+
+    // $JUSTIFY(s,width): pad with spaces on the left; a longer text is never cut
+    public static String justify(String s, String width) {
+        s = str(s);
+        int w = toNumber(width).intValue();
+        return s.length() >= w ? s : " ".repeat(w - s.length()) + s;
+    }
+
+    // $JUSTIFY(n,width,decimals): round the number to that many decimals (halves go away from zero), then pad
+    public static String justify(String s, String width, String decimals) {
+        int d = toNumber(decimals).intValue();
+        if (d < 0) throw new IllegalArgumentException("<FNUMARG> $JUSTIFY decimals must not be negative");
+        String text = toNumber(s).setScale(d, RoundingMode.HALF_UP).toPlainString();
+        return justify(text, width);
+    }
+
+    // $FIND(s,sub,start): the position just after the first match at or after start; 0 if there is none
+    public static String find(String s, String sub) { return find(s, sub, "1"); }
+    public static String find(String s, String sub, String start) {
+        s = str(s); sub = str(sub);
+        int st = Math.max(toNumber(start).intValue(), 1);
+        if (sub.isEmpty()) return String.valueOf(st);
+        int i = st - 1 > s.length() ? -1 : s.indexOf(sub, st - 1);
+        return i < 0 ? "0" : String.valueOf(i + sub.length() + 1);
+    }
+
     // ** exponent: whole exponents are exact; fractions go through a double
     public static String pow(String a, String b) {
         BigDecimal x = toNumber(a), y = toNumber(b);
@@ -174,6 +266,27 @@ public class MValue {
         long days = java.time.temporal.ChronoUnit.DAYS.between(
             java.time.LocalDate.of(1840, 12, 31), now.toLocalDate());
         return days + "," + now.toLocalTime().toSecondOfDay();
+    }
+
+    // ] follows: true when the left text sorts after the right text (character codes, left to right)
+    public static String follows(String a, String b) { return bool(str(a).compareTo(str(b)) > 0); }
+
+    // SET $PIECE(s,d,n)=v: replace piece n (pad with delimiters if s has fewer pieces)
+    public static String setPiece(String s, String d, String pos, String v) {
+        s = str(s); d = str(d); v = str(v);
+        int p = toNumber(pos).intValue();
+        if (p < 1) throw new IllegalArgumentException("<SETPIECE> position must be 1 or more");
+        if (d.isEmpty()) throw new IllegalArgumentException("<SETPIECE> the delimiter must not be empty");
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        int i = 0, k;
+        while ((k = s.indexOf(d, i)) >= 0) {
+            parts.add(s.substring(i, k));
+            i = k + d.length();
+        }
+        parts.add(s.substring(i));
+        while (parts.size() < p) parts.add("");
+        parts.set(p - 1, v);
+        return String.join(d, parts);
     }
 
     // [ contains: true when the left text has the right text somewhere inside it

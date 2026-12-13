@@ -146,6 +146,52 @@ public class MTree {
         return sb.append(')').toString();
     }
     
+    // $DATA: 0 nothing, 1 value only, 10 children only, 11 value and children
+    public String dataStatus(String key) {
+        key = resolve(key);
+        List<String> k = parts(key);
+        boolean hasValue = data.containsKey(key);
+        boolean hasKids = false;
+        for (String e : data.keySet()) {
+            List<String> ep = parts(e);
+            if (ep.size() > k.size() && isUnder(ep, k)) { hasKids = true; break; }
+        }
+        return hasValue ? (hasKids ? "11" : "1") : (hasKids ? "10" : "0");
+    }
+
+    // $QUERY: the full name of the next node after 'key' in the same variable, or "" at the end
+    public String query(String key) {
+        key = resolve(key);
+        String name = parts(key).get(0);
+        String next = data.higherKey(key);
+        return next != null && parts(next).get(0).equals(name) ? next : "";
+    }
+
+    // $NEXT (old style $ORDER): -1 as the last subscript starts from the beginning, and -1 comes back at the end
+    public String next(String key) {
+        List<String> p = parts(key);
+        if (p.size() > 1 && p.get(p.size() - 1).equals("-1")) {
+            p.set(p.size() - 1, "\"\"");
+            key = rebuild(p);
+        }
+        String r = order(key);
+        return r.isEmpty() ? "-1" : r;
+    }
+
+    // $NAME: the canonical name, optionally cut to the first n subscripts
+    public String nameOf(String key) {
+        return rebuild(parts(key));
+    }
+
+    public String nameOf(String key, String n) {
+        List<String> p = parts(key);
+        int want = MValue.toNumber(n).intValue();
+        if (want < 0 || want > p.size() - 1) {
+            throw new IllegalArgumentException("<FNUMARG> $NAME: " + want + " is not a valid subscript count for " + rebuild(p));
+        }
+        return rebuild(p.subList(0, want + 1));
+    }
+
     // $GET: the value, or a default when it was never set
     public String getOr(String key, String dflt) {
         key = resolve(key);
@@ -158,6 +204,11 @@ public class MTree {
         key = resolve(key);
         List<String> k = parts(key);
         data.keySet().removeIf(e -> isUnder(parts(e), k));
+    }
+
+    // KILL with no arguments: remove every local variable
+    public void killAll() {
+        data.clear();
     }
 
     // MERGE dest=source: copy the source and everything under it onto dest (dest is not cleared first)
@@ -215,7 +266,10 @@ public class MTree {
     }
 
     // bind a routine's parameter: a reference to the caller's variable, a plain value, or undefined
+    public static final String KEEP = "\u0001KEEP";
+
     public void bindParam(String name, String arg) {
+        if (KEEP.equals(arg)) return;   // GOTO into a label with a formal list: the variables stay as they are
         if (arg != null && arg.startsWith(REF)) {
             aliasFrames.peek().put(name, arg.substring(REF.length()));
             aliases++;
