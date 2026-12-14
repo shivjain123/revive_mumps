@@ -1,5 +1,4 @@
 public class Reads {
-    static MTree db = new MTree();
     static MTree loc = new MTree();
 
     static String L__start(boolean _wv) {

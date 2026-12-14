@@ -1,6 +1,6 @@
 public class POSIX_ext {
-    static MTree db = new MTree();
-    static MTree loc = new MTree();
+    static MTree db = MStore.db;
+    static MTree loc = MStore.loc;
 
     static String L__start(boolean _wv) {
         boolean _tst = MValue.test;

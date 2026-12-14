@@ -147,6 +147,9 @@ public class MValue {
     // M's $TEST: the result of the last IF that had a condition
     public static boolean test = false;
 
+    // always true, but Java can't tell: a FOR loop with no end that is left only by GOTO still lets the code after it compile
+    public static boolean forever() { return true; }
+
     // $TRANSLATE(s,from,to): each char found in from becomes the char at the same spot in to, or is deleted if to is shorter
     public static String translate(String s, String from) { return translate(s, from, ""); }
     public static String translate(String s, String from, String to) {
@@ -266,6 +269,64 @@ public class MValue {
         long days = java.time.temporal.ChronoUnit.DAYS.between(
             java.time.LocalDate.of(1840, 12, 31), now.toLocalDate());
         return days + "," + now.toLocalTime().toSecondOfDay();
+    }
+
+    // ]] sorts after: numbers come before text, numbers by value, text by character codes
+    private static final Pattern CANON_NUM = Pattern.compile("-?(0|[1-9]\\d*)(\\.\\d*[1-9])?");
+    public static String sortsAfter(String a, String b) {
+        a = str(a); b = str(b);
+        boolean na = CANON_NUM.matcher(a).matches(), nb = CANON_NUM.matcher(b).matches();
+        int c;
+        if (na && nb) c = new BigDecimal(a).compareTo(new BigDecimal(b));
+        else if (na) c = -1;
+        else if (nb) c = 1;
+        else c = a.compareTo(b);
+        return bool(c > 0);
+    }
+
+    // SET $EXTRACT(s,from,to)=v: replace characters from..to with v (pad with spaces if s is too short)
+    public static String setExtractRange(String s, String from, String to, String v) {
+        s = str(s); v = str(v);
+        int f = toNumber(from).intValue(), t = toNumber(to).intValue();
+        if (f < 1) throw new IllegalArgumentException("<SETEXTRACT> position must be 1 or more");
+        StringBuilder sb = new StringBuilder(s);
+        while (sb.length() < f - 1) sb.append(' ');
+        int end = Math.max(Math.min(t, sb.length()), f - 1);
+        sb.replace(f - 1, end, v);
+        return sb.toString();
+    }
+
+    // SET $PIECE(s,d,from,to)=v: replace pieces from..to with v (pad with empty pieces if s has fewer)
+    public static String setPieces(String s, String d, String from, String to, String v) {
+        s = str(s); d = str(d); v = str(v);
+        int f = toNumber(from).intValue(), t = toNumber(to).intValue();
+        if (f < 1) throw new IllegalArgumentException("<SETPIECE> position must be 1 or more");
+        if (d.isEmpty()) throw new IllegalArgumentException("<SETPIECE> the delimiter must not be empty");
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        int i = 0, k;
+        while ((k = s.indexOf(d, i)) >= 0) {
+            parts.add(s.substring(i, k));
+            i = k + d.length();
+        }
+        parts.add(s.substring(i));
+        while (parts.size() < f) parts.add("");
+        int end = Math.min(Math.max(t, f), parts.size());
+        parts.subList(f - 1, end).clear();
+        parts.add(f - 1, v);
+        return String.join(d, parts);
+    }
+
+    // $ECODE: SET $ECODE=text raises that error (an empty text clears it); reading gives the last text
+    public static String ecode = "";
+    public static void setEcode(String v) {
+        ecode = str(v);
+        if (!ecode.isEmpty()) throw new IllegalStateException("<ECODE> " + ecode);
+    }
+
+    // $ZTRNLNM(name): the environment variable of that name, or ""
+    public static String ztrnlnm(String name) {
+        String v = System.getenv(str(name));
+        return v == null ? "" : v;
     }
 
     // ] follows: true when the left text sorts after the right text (character codes, left to right)

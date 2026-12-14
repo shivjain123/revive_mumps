@@ -112,6 +112,7 @@ public class MTree {
 
     // NEW name: hide the variable and all its subscripts until this frame ends
     public void newVar(String name) {
+        if (!aliasFrames.isEmpty() && aliasFrames.peek().put(name, "") == null) aliases++;   // NEW hides a reference parameter of the same name in outer routines
         if (frames.isEmpty()) throw new IllegalStateException("<NEW> outside any frame");
         Map<String, Map<String, String>> top = frames.peek();
         Map<String, String> mine = ownedBy(name);
@@ -211,6 +212,22 @@ public class MTree {
         data.clear();
     }
 
+    // MERGE between stores (for example ^global=local): copy src's variable and everything under it onto destKey here
+    public void mergeFrom(MTree src, String destKey, String srcKey) {
+        destKey = resolve(destKey);
+        srcKey = src.resolve(srcKey);
+        List<String> d = parts(destKey), s = parts(srcKey);
+        Map<String, String> copies = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : src.data.entrySet()) {
+            List<String> ep = parts(e.getKey());
+            if (!isUnder(ep, s)) continue;
+            List<String> np = new ArrayList<>(d);
+            np.addAll(ep.subList(s.size(), ep.size()));
+            copies.put(rebuild(np), e.getValue());
+        }
+        data.putAll(copies);
+    }
+
     // MERGE dest=source: copy the source and everything under it onto dest (dest is not cleared first)
     public void merge(String destKey, String srcKey) {
         destKey = resolve(destKey);
@@ -251,6 +268,7 @@ public class MTree {
         List<String> p = parts(key);
         for (Map<String, String> f : aliasFrames) {          // innermost frame first
             String target = f.get(p.get(0));
+            if (target != null && target.isEmpty()) return key;      // this name was NEWed in a nearer routine: it is its own variable
             if (target != null) {
                 List<String> np = new ArrayList<>(parts(target));
                 np.addAll(p.subList(1, p.size()));
