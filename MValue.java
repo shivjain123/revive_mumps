@@ -272,7 +272,7 @@ public class MValue {
     }
 
     // ]] sorts after: numbers come before text, numbers by value, text by character codes
-    private static final Pattern CANON_NUM = Pattern.compile("-?(0|[1-9]\\d*)(\\.\\d*[1-9])?");
+    private static final Pattern CANON_NUM = Pattern.compile("-?(0|[1-9]\\d*)(\\.\\d*[1-9])?|-?\\.\\d*[1-9]");
     public static String sortsAfter(String a, String b) {
         a = str(a); b = str(b);
         boolean na = CANON_NUM.matcher(a).matches(), nb = CANON_NUM.matcher(b).matches();

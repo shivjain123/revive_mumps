@@ -194,7 +194,7 @@ static String atomToJava(String a) {
     if (a.equalsIgnoreCase("$EC") || a.equalsIgnoreCase("$ECODE")) return "MValue.ecode";
     if (a.equalsIgnoreCase("$X")) return "String.valueOf(MOut.col)";
     if (a.equalsIgnoreCase("$SY") || a.equalsIgnoreCase("$SYSTEM")) return "\"47\"";
-    if (a.startsWith("@")) {                          // @name or @name@(subs): the value of the variable whose name is held in name
+    if (a.startsWith("@") || a.startsWith("^(")) {                          // @name or @name@(subs): the value of the variable whose name is held in name
         String[] ir = refToJava(a);
         return ir == null ? null : ir[0] + ".get(" + ir[1] + ")";
     }
@@ -589,6 +589,7 @@ static List<String> translateCommand(String line) {
 
 static int loopCount = 0;
 static boolean lenient = false;
+static final Map<String, String> NATIVE_PACKAGES = Map.of("posix", "Posix", "zwr", "MZwr");
 static Set<String> neededRoutines = new TreeSet<>();
 static Map<String, Integer> labelLine = new LinkedHashMap<>();
 
@@ -827,7 +828,7 @@ static List<String> translateLines(List<Src> lines) {
     return out;
 }
 
-static final Pattern DO_ITEM = Pattern.compile("^([A-Za-z%][A-Za-z0-9]*)(?:\\^([A-Za-z%][A-Za-z0-9]*))?(?:\\((.*)\\))?$");
+static final Pattern DO_ITEM = Pattern.compile("^([A-Za-z%][A-Za-z0-9]*|[0-9]+)(?:\\^([A-Za-z%][A-Za-z0-9]*))?(?:\\((.*)\\))?$");
 static final Pattern CALL_EXPR = Pattern.compile("^\\$\\$([A-Za-z%][A-Za-z0-9]*)(?:\\^([A-Za-z%][A-Za-z0-9]*))?(?:\\((.*)\\))?$");
 static final Pattern QUIT_VAL = Pattern.compile("^(?:QUIT|Q)\\s+(.+)$", Pattern.CASE_INSENSITIVE);
 static final Pattern LABEL_LINE = Pattern.compile(
@@ -917,7 +918,7 @@ static String functionToJava(String name, String argText) {
     String fn = name.toUpperCase();
     if (fn.equals("S") || fn.equals("SELECT")) return selectToJava(raw);
 
-    if (!raw.isEmpty() && raw.get(0).trim().startsWith("@")) {       // the variable is given by name: $ORDER(@x@(s)), $DATA(@x), ...
+    if (!raw.isEmpty() && (raw.get(0).trim().startsWith("@") || raw.get(0).trim().startsWith("^("))) {       // the variable is given by name: $ORDER(@x@(s)), $DATA(@x), ...
         String[] r = refToJava(raw.get(0));
         if (r == null) return null;
         switch (fn) {
@@ -1138,7 +1139,8 @@ public static void hang(String seconds) {
 // posix.name(args) -> Java call into Posix.java; null if the package or an argument isn't supported yet
 static String extCallToJava(String call) {
     Matcher m = Pattern.compile("^([A-Za-z][A-Za-z0-9]*)\\.([A-Za-z][A-Za-z0-9]*)\\((.*)\\)$").matcher(call.trim());
-    if (!m.matches() || !m.group(1).equalsIgnoreCase("posix")) return null;
+    String pkgClass = m.matches() ? NATIVE_PACKAGES.get(m.group(1).toLowerCase()) : null;
+    if (pkgClass == null) return null;
     List<String> args = new ArrayList<>();
     if (!m.group(3).trim().isEmpty()) {
         for (String a : splitArgs(m.group(3))) {
@@ -1157,7 +1159,7 @@ static String extCallToJava(String call) {
             args.add(e);
         }
     }
-    return "Posix.call(loc, " + jq(m.group(2)) + (args.isEmpty() ? "" : ", " + String.join(", ", args)) + ")";
+    return pkgClass + ".call(loc, " + jq(m.group(2)) + (args.isEmpty() ? "" : ", " + String.join(", ", args)) + ")";
 }
 
 // an M number literal is read as a number, so 007 is 7, 1.50 is 1.5 and 0.5 is .5
@@ -1204,6 +1206,16 @@ static final Pattern INDIRECT = Pattern.compile("^@([A-Za-z%][A-Za-z0-9]*)(?:@\\
 // a variable reference -> {store expression, key expression}; plain names, and @name or @name@(subs); null if unsupported
 static String[] refToJava(String ref) {
     ref = ref.trim();
+    if (ref.startsWith("^(") && ref.endsWith(")")) {           // naked reference ^(subs): the last global used, minus its last subscript, plus these subscripts
+        StringBuilder ns = new StringBuilder();
+        for (String s : splitArgs(ref.substring(2, ref.length() - 1))) {
+            String e = operandToJava(s);
+            if (e == null) return null;
+            if (ns.length() > 0) ns.append(", ");
+            ns.append(e);
+        }
+        return new String[] { "db", "db.naked(" + ns + ")" };
+    }
     if (ref.startsWith("@$$")) {                       // @$$func(args) or @$$func(args)@(subs): the name comes from a function call
         int open = ref.indexOf('(');
         if (open < 0) return null;
@@ -1229,6 +1241,30 @@ static String[] refToJava(String ref) {
             }
         }
         return new String[] { "MInd.store(" + fnExpr + ")", "MInd.key(" + fnExpr + fsubs + ")" };
+    }
+    if (ref.startsWith("@(")) {                        // @(expr): the text of expr names the variable; its subscripts are worked out as the program runs
+        int depth = 0, close = -1;
+        boolean inq = false;
+        for (int k = 1; k < ref.length(); k++) {
+            char ch = ref.charAt(k);
+            if (ch == '"') inq = !inq;
+            else if (!inq && ch == '(') depth++;
+            else if (!inq && ch == ')' && --depth == 0) { close = k; break; }
+        }
+        if (close < 0) return null;
+        String ex = operandToJava(ref.substring(2, close));
+        if (ex == null) return null;
+        String rest = ref.substring(close + 1);
+        StringBuilder rsubs = new StringBuilder();
+        if (!rest.isEmpty()) {
+            if (!rest.startsWith("@(") || !rest.endsWith(")")) return null;
+            for (String s : splitArgs(rest.substring(2, rest.length() - 1))) {
+                String e = operandToJava(s);
+                if (e == null) return null;
+                rsubs.append(", ").append(e);
+            }
+        }
+        return new String[] { "MInd.store(" + ex + ")", "MInd.keyEval(" + ex + rsubs + ")" };
     }
     Matcher im = INDIRECT.matcher(ref);
     if (im.matches()) {
@@ -1287,6 +1323,11 @@ void main(String[] args) throws Exception {
         if (s.text().isEmpty()) continue;
         boolean colOne = s.level() == 0 && !Character.isWhitespace(raw.charAt(0));
         Matcher lm = LABEL_LINE.matcher(s.text());
+        boolean dotted = colOne && lm.matches() && lm.group(3) != null && lm.group(3).trim().startsWith(".");
+        if (dotted) {                                 // a label in front of dot lines (XXE ..S x=1): the line stays in its block, the label is not a method of its own
+            recs.add(parseSrc(s.no(), lm.group(3)));
+            continue;
+        }
         List<String> ps = (colOne && lm.matches()) ? parseParams(lm.group(2)) : null;
         if (ps != null) {
             labelParams.put(lm.group(1), ps); labelLine.putIfAbsent(lm.group(1), i);

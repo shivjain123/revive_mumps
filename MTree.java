@@ -4,7 +4,7 @@ import java.util.regex.Pattern;
 
 public class MTree {
     // a subscript that looks like a canonical number is treated as a number, like in M
-    private static final Pattern CANON = Pattern.compile("-?(0|[1-9]\\d*)(\\.\\d*[1-9])?");
+    private static final Pattern CANON = Pattern.compile("-?(0|[1-9]\\d*)(\\.\\d*[1-9])?|-?\\.\\d*[1-9]");
 
     private final TreeMap<String, String> data = new TreeMap<>(MTree::compareKeys);
 
@@ -27,21 +27,14 @@ public class MTree {
     public String order(String key) {
         key = resolve(key);
         List<String> k = parts(key);
-        String name = k.get(0);
         int depth = k.size() - 1;
         if (depth < 1) return "";
-        String current = k.get(depth);
-        boolean fromStart = unq(current).isEmpty();
-        for (String existing : data.keySet()) {
-            List<String> e = parts(existing);
-            if (!e.get(0).equals(name) || e.size() - 1 < depth) continue;
-            boolean sameParent = true;
-            for (int i = 1; i < depth; i++) {
-                if (compareSub(e.get(i), k.get(i)) != 0) { sameParent = false; break; }
-            }
-            if (!sameParent) continue;
-            String cand = e.get(depth);
-            if (fromStart || compareSub(cand, current) > 0) return unq(cand);
+        List<String> parent = new ArrayList<>(k.subList(0, depth));
+        boolean fromStart = unq(k.get(depth)).isEmpty();
+        for (String e : data.tailMap(fromStart ? rebuild(parent) : key, false).keySet()) {
+            List<String> ep = parts(e);
+            if (!isUnder(ep, parent)) return "";                  // left this variable's subtree: no more subscripts
+            if (ep.size() > depth && (fromStart || !isUnder(ep, k))) return unq(ep.get(depth));
         }
         return "";
     }
@@ -150,13 +143,9 @@ public class MTree {
     // $DATA: 0 nothing, 1 value only, 10 children only, 11 value and children
     public String dataStatus(String key) {
         key = resolve(key);
-        List<String> k = parts(key);
+        String next = data.higherKey(key);
+        boolean hasKids = next != null && isUnder(parts(next), parts(key));
         boolean hasValue = data.containsKey(key);
-        boolean hasKids = false;
-        for (String e : data.keySet()) {
-            List<String> ep = parts(e);
-            if (ep.size() > k.size() && isUnder(ep, k)) { hasKids = true; break; }
-        }
         return hasValue ? (hasKids ? "11" : "1") : (hasKids ? "10" : "0");
     }
 
@@ -263,7 +252,20 @@ public class MTree {
     public static final String REF = "\u0001REF:";
 
     // a name that is a nickname for a caller's variable: reads and writes go to that variable
+    private String lastGlobal = null;
+
+    // naked reference ^(subs): the last global reference without its last subscript, plus these subscripts
+    public String naked(String... subs) {
+        if (lastGlobal == null) throw new IllegalStateException("<NAKED> a naked reference was used before any global reference");
+        List<String> p = parts(lastGlobal);
+        if (p.size() < 2) throw new IllegalStateException("<NAKED> the last global reference had no subscripts");
+        List<String> np = new ArrayList<>(p.subList(0, p.size() - 1));
+        for (String s : subs) np.add(q(s));
+        return rebuild(np);
+    }
+
     private String resolve(String key) {
+        if (key.startsWith("^")) lastGlobal = key;
         if (aliases == 0) return key;
         List<String> p = parts(key);
         for (Map<String, String> f : aliasFrames) {          // innermost frame first
