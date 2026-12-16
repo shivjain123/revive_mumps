@@ -282,6 +282,12 @@ static List<String> translateCommand(String line) {
                 out.add(doCond == null ? callStart : "if (" + doCond + ") { " + callStart + " }");
                 continue;
             }
+            if (doItem.startsWith("@")) {                     // DO @expr: the text of expr is a label name, looked up while the program runs
+                String dn = operandToJava(doItem.substring(1));
+                if (dn == null) return null;
+                out.add(doCond == null ? "_do(" + dn + ");" : "if (" + doCond + ") { _do(" + dn + "); }");
+                continue;
+            }
             Matcher im = DO_ITEM.matcher(doItem);
             if (!im.matches()) return null;
             String call = callToJava(im.group(1), im.group(3), im.group(2), false);
@@ -572,6 +578,23 @@ static List<String> translateCommand(String line) {
         }
         return out;
     }
+    Matcher xm = Pattern.compile("^(?:XECUTE|X)\\s+(.+)$", Pattern.CASE_INSENSITIVE).matcher(line);
+    if (xm.matches()) {                               // XECUTE text: the text is translated and run while the program runs
+        List<String> xout = new ArrayList<>();
+        for (String xitem : splitArgs(xm.group(1))) {
+            String xi = xitem.trim(), xc = null;
+            int xcol = findOutside(xi, ":");
+            if (xcol >= 0) {
+                xc = conditionToJava(xi.substring(xcol + 1));
+                if (xc == null) return null;
+                xi = xi.substring(0, xcol);
+            }
+            String xv = operandToJava(xi);
+            if (xv == null) return null;
+            xout.add(xc == null ? "MXec.run(" + xv + ");" : "if (" + xc + ") { MXec.run(" + xv + "); }");
+        }
+        return xout;
+    }
     Matcher ff = FOR_FOREVER.matcher(line);
     if (ff.matches()) {                               // FOR with no arguments: loop until a QUIT
         quitStack.push("break;");
@@ -585,6 +608,35 @@ static List<String> translateCommand(String line) {
         return out;
     }
     return null;
+}
+
+// the _do method of a generated class: DO @expr looks the label name up here while the program runs
+static String dispatcherSource(List<String> names) {
+    StringBuilder cases = new StringBuilder();
+    for (String nm : names) {
+        if (nm.equals("_start")) continue;
+        int np = labelParams.getOrDefault(nm, List.of()).size();
+        cases.append("            case ").append(jq(nm)).append(" -> ").append(methodName(nm)).append("(false").append(", null".repeat(np)).append(");\n");
+    }
+    if (cases.length() == 0) return "    static String _do(String _n) { throw new IllegalStateException(" + jq("<LABEL> DO @: this routine has no labels") + "); }\n\n";
+    return "    static String _do(String _n) {\n        return switch (_n.trim()) {\n" + cases
+        + "            default -> throw new IllegalStateException(\"<LABEL> DO @: no label named \" + _n + \" in this routine\");\n        };\n    }\n\n";
+}
+
+// source of a class that runs one XECUTE text; null if the text is not supported yet (called by MXec while the program runs)
+public static String xecuteSource(String cls, String text) {
+    quitStack.clear();
+    pending = null;
+    List<String> st = translateLine(text);
+    if (st == null) return null;
+    StringBuilder sb = new StringBuilder();
+    sb.append("public class ").append(cls).append(" {\n");
+    sb.append("    static MTree db = MStore.db;\n    static MTree loc = MStore.loc;\n");
+    sb.append("    static String _do(String _n) { throw new IllegalStateException(\"<LABEL> DO @ inside XECUTE is not supported yet\"); }\n");
+    sb.append("    public static String run() {\n        boolean _wv = false;\n        loc.pushFrame();\n        try {\n");
+    for (String s : st) sb.append("            ").append(s).append("\n");
+    sb.append("            return \"\";\n        } finally {\n            loc.popFrame();\n        }\n    }\n}\n");
+    return sb.toString();
 }
 
 static int loopCount = 0;
@@ -1421,6 +1473,7 @@ void main(String[] args) throws Exception {
         out.append("        }\n");
         out.append("    }\n\n");
     }
+    out.append(dispatcherSource(names));
     out.append("    public static void main(String[] args) {\n");
     out.append("        ").append(methodName("_start")).append("(false);\n");
     out.append("    }\n}\n");
