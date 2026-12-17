@@ -39,6 +39,35 @@ public class MTree {
         return "";
     }
 
+    // $ORDER(x,-1) or $ORDER(x,1): direction is taken from the sign
+    public String orderDir(String key, String dir) {
+        return MValue.toNumber(dir).doubleValue() < 0 ? orderBack(key) : order(key);
+    }
+
+    // $ORDER(x,-1): the previous subscript before the last one in 'key'; "" as the last subscript starts from the end
+    public String orderBack(String key) {
+        key = resolve(key);
+        List<String> k = parts(key);
+        int depth = k.size() - 1;
+        if (depth < 1) return "";
+        List<String> parent = new ArrayList<>(k.subList(0, depth));
+        if (unq(k.get(depth)).isEmpty()) {
+            String last = "";
+            for (String e : data.tailMap(rebuild(parent), false).keySet()) {
+                List<String> ep = parts(e);
+                if (!isUnder(ep, parent)) break;
+                if (ep.size() > depth) last = unq(ep.get(depth));
+            }
+            return last;
+        }
+        for (String e : data.headMap(key, false).descendingKeySet()) {
+            List<String> ep = parts(e);
+            if (!isUnder(ep, parent)) return "";
+            if (ep.size() > depth) return unq(ep.get(depth));
+        }
+        return "";
+    }
+
     // turn a subscript value into key text: numbers stay bare, everything else gets quotes
     static String q(String v) {
         return CANON.matcher(v).matches() ? v : "\"" + v.replace("\"", "\"\"") + "\"";

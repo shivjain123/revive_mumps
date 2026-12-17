@@ -137,7 +137,7 @@ static String operandToJava(String a) {
             continue;
         }
         // an operator only counts as binary when something stands to its left
-        boolean haveLeft = !cur.toString().trim().isEmpty();
+        boolean haveLeft = !cur.toString().trim().replaceAll("^['+-]+$", "").isEmpty();
         String op = null;
         int len = 1;
         if (haveLeft) {
@@ -980,7 +980,7 @@ static String functionToJava(String name, String argText) {
                 return d == null ? null : r[0] + ".getOr(" + r[1] + ", " + d + ")";
             }
             case "O", "ORDER" -> {
-                return raw.size() == 1 ? r[0] + ".order(" + r[1] + ")" : null;
+                if (raw.size() == 2) { String dir = operandToJava(raw.get(1)); return dir == null ? null : r[0] + ".orderDir(" + r[1] + ", " + dir + ")"; } return raw.size() == 1 ? r[0] + ".order(" + r[1] + ")" : null;
             }
             case "D", "DATA" -> {
                 return raw.size() == 1 ? r[0] + ".dataStatus(" + r[1] + ")" : null;
@@ -1057,7 +1057,7 @@ static String functionToJava(String name, String argText) {
         String key = keyToJava(ref);
         if (key == null) return null;
         String store = global ? "db" : "loc";
-        if (fn.startsWith("O")) return raw.size() == 1 ? store + ".order(" + key + ")" : null;
+        if (fn.startsWith("O")) { if (raw.size() == 2) { String dir = operandToJava(raw.get(1)); return dir == null ? null : store + ".orderDir(" + key + ", " + dir + ")"; } return raw.size() == 1 ? store + ".order(" + key + ")" : null; }
         if (raw.size() == 1) return store + ".getOr(" + key + ", \"\")";
         if (raw.size() == 2) {
             String d = operandToJava(raw.get(1));
