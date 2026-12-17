@@ -315,6 +315,17 @@ static List<String> translateCommand(String line) {
                 item = item.substring(0, c).trim();
             }
             Matcher tm = Pattern.compile("^([A-Za-z%][A-Za-z0-9]*|[0-9]+)(?:\\^([A-Za-z%][A-Za-z0-9]*))?$").matcher(item);
+            if (item.startsWith("^")) {                       // GOTO ^routine: run that routine from its first line
+                String grn = item.substring(1);
+                if (!grn.matches("[A-Za-z%][A-Za-z0-9]*") || !routineExists(grn)) return null;
+                String gj = "return " + rcls(grn) + ".L__start(_wv);";
+                if (cond == null) {
+                    out.add("if (true) " + gj);
+                    break;
+                }
+                out.add("if (" + cond + ") { " + gj + " }");
+                continue;
+            }
             if (!tm.matches()) return null;
             String label = tm.group(1), routine = tm.group(2);
             List<String> ps = routine == null ? labelParams.get(label) : routineLabels(routine).get(label);
@@ -444,6 +455,12 @@ static List<String> translateCommand(String line) {
     if (kl.matches()) {                               // KILL name or name(subs): removes it and everything under it
         List<String> out = new ArrayList<>();
         for (String ref : splitArgs(kl.group(1))) {
+            if (ref.trim().startsWith("@")) {             // KILL @name: the name is worked out while the program runs
+                String[] kr = refToJava(ref);
+                if (kr == null) return null;
+                out.add(kr[0] + ".kill(" + kr[1] + ");");
+                continue;
+            }
             ref = ref.trim();
             String store = storeFor(ref);
             String key = store == null ? null : keyToJava(ref);
@@ -688,6 +705,12 @@ static String storeFor(String name) {
 static List<String> setToJava(String argText) {
     List<String> out = new ArrayList<>();
     for (String arg : splitArgs(argText)) {
+        if (arg.trim().startsWith("@") && findOutside(arg, "=") < 0) {     // SET @text: the text is a whole name=value, run while the program runs
+            String sx = operandToJava(arg.trim().substring(1));
+            if (sx == null) return null;
+            out.add("MXec.run(\"S \" + " + sx + ");");
+            continue;
+        }
         arg = arg.trim();
         int eq = findOutside(arg, "=");
         if (eq < 0) return null;
@@ -968,6 +991,7 @@ static String selectToJava(List<String> raw) {
 static String functionToJava(String name, String argText) {
     List<String> raw = splitArgs(argText);
     String fn = name.toUpperCase();
+    fn = switch (fn) { case "ZL", "ZLENGTH" -> "L"; case "ZE", "ZEXTRACT" -> "E"; case "ZP", "ZPIECE" -> "P"; case "ZTR", "ZTRANSLATE" -> "TR"; case "ZF", "ZFIND" -> "F"; case "ZA", "ZASCII" -> "A"; default -> fn; };
     if (fn.equals("S") || fn.equals("SELECT")) return selectToJava(raw);
 
     if (!raw.isEmpty() && (raw.get(0).trim().startsWith("@") || raw.get(0).trim().startsWith("^("))) {       // the variable is given by name: $ORDER(@x@(s)), $DATA(@x), ...
@@ -1082,6 +1106,8 @@ static String functionToJava(String name, String argText) {
         case "C", "CHAR" -> n >= 1 ? "MValue.chr(" + j + ")" : null;
         case "ZCH", "ZCHAR" -> n >= 1 ? "MValue.zchar(" + j + ")" : null;
         case "ZM", "ZMESSAGE" -> n == 1 ? "MValue.zmessage(" + j + ")" : null;
+        case "QL", "QLENGTH" -> n == 1 ? "MName.ql(" + j + ")" : null;
+        case "QS", "QSUBSCRIPT" -> n == 2 ? "MName.qs(" + j + ")" : null;
         case "ZBITAND" -> n == 2 ? "MValue.zbitand(" + j + ")" : null;
         case "ZTRNLNM" -> n == 1 ? "MValue.ztrnlnm(" + j + ")" : null;
         case "TR", "TRANSLATE" -> n == 2 || n == 3 ? "MValue.translate(" + j + ")" : null;
@@ -1317,6 +1343,20 @@ static String[] refToJava(String ref) {
             }
         }
         return new String[] { "MInd.store(" + ex + ")", "MInd.keyEval(" + ex + rsubs + ")" };
+    }
+    Matcher nm = Pattern.compile("^@([A-Za-z%][A-Za-z0-9]*\\(.*?\\))(?:@\\((.*)\\))?$").matcher(ref);
+    if (nm.matches()) {                                // @name(subs) or @name(subs)@(subs): the name is held in a subscripted variable
+        String nameExpr2 = operandToJava(nm.group(1));
+        if (nameExpr2 == null) return null;
+        StringBuilder subs2 = new StringBuilder();
+        if (nm.group(2) != null) {
+            for (String s : splitArgs(nm.group(2))) {
+                String e = operandToJava(s);
+                if (e == null) return null;
+                subs2.append(", ").append(e);
+            }
+        }
+        return new String[] { "MInd.store(" + nameExpr2 + ")", "MInd.key(" + nameExpr2 + subs2 + ")" };
     }
     Matcher im = INDIRECT.matcher(ref);
     if (im.matches()) {
