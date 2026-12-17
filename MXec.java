@@ -11,11 +11,17 @@ public class MXec {
     static int counter = 0;
 
     public static void run(String text) {
+        run(text, null);
+    }
+
+    // owner: the class of the routine that runs the text, so the text can call that routine's labels
+    public static void run(String text, Class<?> owner) {
         if (text == null || text.isBlank()) return;
-        Class<?> c = cache.get(text);
+        String ck = (owner == null ? "" : owner.getName()) + "|" + text;
+        Class<?> c = cache.get(ck);
         if (c == null) {
-            c = build(text);
-            cache.put(text, c);
+            c = build(text, owner);
+            cache.put(ck, c);
         }
         try {
             c.getMethod("run").invoke(null);
@@ -29,9 +35,22 @@ public class MXec {
         }
     }
 
-    static Class<?> build(String text) {
+    // the owner's labels and their parameter counts (the _NPAR table of a generated class); empty if there is none
+    @SuppressWarnings("unchecked")
+    static Map<String, Integer> labelsOf(Class<?> owner) {
+        if (owner == null) return new HashMap<>();
+        try {
+            var f = owner.getDeclaredField("_NPAR");
+            f.setAccessible(true);
+            return (Map<String, Integer>) f.get(null);
+        } catch (ReflectiveOperationException e) {
+            return new HashMap<>();
+        }
+    }
+
+    static Class<?> build(String text, Class<?> owner) {
         String cls = "X_" + (++counter);
-        String src = Translator.xecuteSource(cls, text);
+        String src = Translator.xecuteSourceFor(cls, text, owner == null ? "" : owner.getName(), labelsOf(owner));
         if (src == null) throw new IllegalStateException("<NOTTRANSLATED> XECUTE text not supported yet: " + text);
         JavaCompiler jc = ToolProvider.getSystemJavaCompiler();
         if (jc == null) throw new IllegalStateException("<XECUTE> no Java compiler here (this needs a JDK)");

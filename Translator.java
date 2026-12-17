@@ -607,6 +607,7 @@ static List<String> translateCommand(String line) {
                 xi = xi.substring(0, xcol);
             }
             String xv = operandToJava(xi);
+            if (xv != null) xv = xv + ", " + curClass + ".class";
             if (xv == null) return null;
             xout.add(xc == null ? "MXec.run(" + xv + ");" : "if (" + xc + ") { MXec.run(" + xv + "); }");
         }
@@ -656,6 +657,22 @@ public static String xecuteSource(String cls, String text) {
     return sb.toString();
 }
 
+static String curClass = "";          // the class being generated (XECUTE call sites name it)
+static String ownerPrefix = "";       // while translating XECUTE text: the class whose labels the text may call
+
+// like xecuteSource, but the text may also call labels of the routine that runs it (npar: its labels and their parameter counts)
+public static String xecuteSourceFor(String cls, String text, String owner, Map<String, Integer> npar) {
+    Map<String, List<String>> saved = labelParams;
+    labelParams = new HashMap<>();
+    for (Map.Entry<String, Integer> e : npar.entrySet()) labelParams.put(e.getKey(), Collections.nCopies(e.getValue(), "p"));
+    ownerPrefix = owner.isEmpty() ? "" : owner + ".";
+    try {
+        return xecuteSource(cls, text);
+    } finally {
+        labelParams = saved;
+        ownerPrefix = "";
+    }
+}
 static int loopCount = 0;
 static boolean lenient = false;
 static final Map<String, String> NATIVE_PACKAGES = Map.of("posix", "Posix", "zwr", "MZwr");
@@ -948,7 +965,7 @@ static String callToJava(String label, String argText, String routine, boolean w
     }
     if (args.size() > params.size()) return null;
     while (args.size() < params.size()) args.add("null");
-    return (routine == null ? "" : rcls(routine) + ".") + methodName(label) + "(" + wantValue + (args.isEmpty() ? "" : ", " + String.join(", ", args)) + ")";
+    return (routine == null ? ownerPrefix : rcls(routine) + ".") + methodName(label) + "(" + wantValue + (args.isEmpty() ? "" : ", " + String.join(", ", args)) + ")";
 }
 
 // Java expression for a variable's key text; null if a subscript isn't supported yet
@@ -1406,6 +1423,7 @@ void main(String[] args) throws Exception {
     lenient = args.length > 2 && args[2].equals("--lenient");
     inputDir = Path.of(args[0]).toAbsolutePath().getParent(); List<String> lines = Files.readAllLines(Path.of(args[0]));
     String cls = Path.of(args[1]).getFileName().toString().replace(".java", "");
+    curClass = cls;
 
     // a line starting in column 1 is a label: name, optional (params), optional code after it
     List<Src> recs = new ArrayList<>();
@@ -1481,6 +1499,11 @@ void main(String[] args) throws Exception {
     out.append("    static {\n");
     for (Map.Entry<String, Integer> e : labelLine.entrySet())
         out.append("        _LBL.put(").append(jq(e.getKey())).append(", ").append(e.getValue()).append(");\n");
+    out.append("    }\n\n");
+    out.append("    static final java.util.Map<String, Integer> _NPAR = new java.util.HashMap<>();\n");
+    out.append("    static {\n");
+    for (Map.Entry<String, List<String>> e : labelParams.entrySet())
+        out.append("        _NPAR.put(").append(jq(e.getKey())).append(", ").append(e.getValue().size()).append(");\n");
     out.append("    }\n\n");
     List<String> names = new ArrayList<>(methods.keySet());
     for (int k = 0; k < names.size(); k++) {
