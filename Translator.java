@@ -755,7 +755,7 @@ static List<String> setToJava(String argText) {
             out.add(xs + ".set(" + xk + ", MValue.setExtract(" + xs + ".getOr(" + xk + ", \"\"), " + xp + ", " + val + "));");
             continue;
         }
-        Matcher px = Pattern.compile("^\\$(?:P|PIECE)\\((.*)\\)$", Pattern.CASE_INSENSITIVE).matcher(lhs);
+        Matcher px = Pattern.compile("^\\$(?:P|PIECE|ZP|ZPIECE)\\((.*)\\)$", Pattern.CASE_INSENSITIVE).matcher(lhs);
         if (px.matches()) {                       // SET $PIECE(var,delim,n)=value: replace that one piece
             List<String> pa = splitArgs(px.group(1));
             if (pa.size() == 4) {                     // SET $PIECE(var,delim,from,to)=value: replace those pieces
@@ -1125,6 +1125,9 @@ static String functionToJava(String name, String argText) {
         case "ZM", "ZMESSAGE" -> n == 1 ? "MValue.zmessage(" + j + ")" : null;
         case "QL", "QLENGTH" -> n == 1 ? "MName.ql(" + j + ")" : null;
         case "QS", "QSUBSCRIPT" -> n == 2 ? "MName.qs(" + j + ")" : null;
+        case "ZD", "ZDATE" -> n >= 1 && n <= 2 ? "MZ.zdate(" + j + ")" : null;
+        case "ZPARSE" -> n >= 1 && n <= 2 ? "MZ.zparse(" + j + ")" : null;
+        case "ZSEARCH" -> n == 1 ? "MZ.zsearch(" + j + ")" : null;
         case "ZBITAND" -> n == 2 ? "MValue.zbitand(" + j + ")" : null;
         case "ZTRNLNM" -> n == 1 ? "MValue.ztrnlnm(" + j + ")" : null;
         case "TR", "TRANSLATE" -> n == 2 || n == 3 ? "MValue.translate(" + j + ")" : null;
