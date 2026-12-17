@@ -6,3 +6,5 @@ digest.m
 termsize.m
 
 scan_reg/
+
+db_scan/
