@@ -76,6 +76,34 @@ public class MZ {
         };
     }
 
+    // the functions the %H helper routine calls: $$CDN^%H (MM/DD/YYYY to a $HOROLOG day) and $$CTN^%H (HH:MM:SS to seconds)
+    public static String call(MTree loc, String name, String... a) {
+        return switch (name.toLowerCase()) {
+            case "cdn" -> cdn(a[0]);
+            case "ctn" -> ctn(a[0]);
+            default -> throw new IllegalStateException("<ZCALL> mz." + name + " is not known");
+        };
+    }
+
+    public static String cdn(String d) {
+        String[] p = d.trim().split("/");
+        try {
+            LocalDate x = LocalDate.of(Integer.parseInt(p[2]), Integer.parseInt(p[0]), Integer.parseInt(p[1]));
+            return String.valueOf(java.time.temporal.ChronoUnit.DAYS.between(LocalDate.of(1970, 1, 1), x) + 47117);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("<CDN> not a MM/DD/YYYY date: " + d);
+        }
+    }
+
+    public static String ctn(String t) {
+        String[] p = t.trim().split(":");
+        try {
+            return String.valueOf(Integer.parseInt(p[0]) * 3600 + Integer.parseInt(p[1]) * 60 + Integer.parseInt(p[2]));
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("<CTN> not a HH:MM:SS time: " + t);
+        }
+    }
+
     // the full path if the file exists, otherwise ""
     public static String zsearch(String file) {
         if (file == null || file.isEmpty()) return "";

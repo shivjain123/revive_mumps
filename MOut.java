@@ -24,6 +24,7 @@ public class MOut {
 
     public static void print(String s) {
         if (s == null || s.isEmpty()) return;
+        if (MDev.active()) { MDev.write(s); return; }
         out.print(s);
         if (net) out.flush();
         int nl = Math.max(s.lastIndexOf('\n'), s.lastIndexOf('\f'));
@@ -31,6 +32,7 @@ public class MOut {
     }
 
     public static void newline() {
+        if (MDev.active()) { MDev.write("\n"); return; }
         if (net) {
             out.print("\r\n");
             out.flush();

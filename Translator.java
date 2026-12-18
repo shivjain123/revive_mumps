@@ -58,6 +58,10 @@ static List<String> writeToJava(String argText) {
             a = a.substring(1).trim();
         }
         if (a.isEmpty()) continue;
+        if (a.equalsIgnoreCase("/eof")) {                      // WRITE /EOF: no more input for the command pipe
+            out.add("MDev.writeEof();");
+            continue;
+        }
         if (a.startsWith("?")) {                               // ?n: move to column n
             String n = operandToJava(a.substring(1));
             if (n == null) return null;
@@ -192,6 +196,7 @@ static String atomToJava(String a) {
     if (a.equalsIgnoreCase("$ZB")) return "Terminal.zb()";
     if (a.equalsIgnoreCase("$J") || a.equalsIgnoreCase("$JOB")) return "String.valueOf(ProcessHandle.current().pid())";
     if (a.equalsIgnoreCase("$EC") || a.equalsIgnoreCase("$ECODE")) return "MValue.ecode";
+    if (a.equalsIgnoreCase("$IO")) return "MDev.io()";
     if (a.equalsIgnoreCase("$ZEOF")) return "Terminal.zeof()";
     if (a.equalsIgnoreCase("$ZV") || a.equalsIgnoreCase("$ZVERSION")) return "\"GT.M V6.3-000 (m2java)\"";
     if (a.equalsIgnoreCase("$X")) return "String.valueOf(MOut.col)";
@@ -479,9 +484,10 @@ static List<String> translateCommand(String line) {
             if (eq < 0) return null;
             String dst = arg.substring(0, eq).trim();
             String src = arg.substring(eq + 1).trim();
-            String dstStore = storeFor(dst), srcStore = storeFor(src);
+            String[] dr = refToJava(dst), sr = refToJava(src);
+            String dstStore = dr == null ? null : dr[0], srcStore = sr == null ? null : sr[0];
             if (dstStore == null || srcStore == null) return null;   // same store on both sides, for now
-            String dk = keyToJava(dst), sk = keyToJava(src);
+            String dk = dr[1], sk = sr[1];
             if (dk == null || sk == null) return null;
             out.add(dstStore.equals(srcStore) ? dstStore + ".merge(" + dk + ", " + sk + ");" : dstStore + ".mergeFrom(" + srcStore + ", " + dk + ", " + sk + ");");
         }
@@ -492,7 +498,10 @@ static List<String> translateCommand(String line) {
         String arg = us.group(1).trim();
         if (!arg.toUpperCase().startsWith("$P")) {        // USE on a device held in a variable or $IO: only the line-ending settings are known so far
             int dcol = findOutside(arg, ":");
-            if (dcol < 0) return null;
+            if (dcol < 0) {                                   // USE name: make that device the current one
+                String ue = operandToJava(arg);
+                return ue == null ? null : List.of("MDev.use(" + ue + ");");
+            }
             String dparams = arg.substring(dcol + 1).trim();
             if (dparams.startsWith("(") && dparams.endsWith(")")) dparams = dparams.substring(1, dparams.length() - 1);
             List<String> dout = new ArrayList<>();
@@ -570,6 +579,13 @@ static List<String> translateCommand(String line) {
             if (oneChar) item = item.substring(1).trim();
             int colon = findOutside(item, ":");
             String target = (colon < 0 ? item : item.substring(0, colon)).trim();
+            String rcnt = null;
+            int rhash = findOutside(target, "#");
+            if (rhash >= 0) {                                 // READ var#n: read n characters
+                rcnt = operandToJava(target.substring(rhash + 1));
+                if (rcnt == null) return null;
+                target = target.substring(0, rhash).trim();
+            }
             String t = "null";
             if (colon >= 0) {
                 t = operandToJava(item.substring(colon + 1));
@@ -578,7 +594,7 @@ static List<String> translateCommand(String line) {
             String store = storeFor(target);
             String key = store == null ? null : keyToJava(target);
             if (key == null) return null;
-            out.add(store + ".set(" + key + ", Terminal." + (oneChar ? "readChar(" : "readLine(") + t + "));");
+            out.add(store + ".set(" + key + ", Terminal." + (rcnt != null ? "readN(" + rcnt + ", " : oneChar ? "readChar(" : "readLine(") + t + "));");
         }
         return out;
     }
@@ -609,6 +625,7 @@ static List<String> translateCommand(String line) {
         }
         return out;
     }
+    if (line.matches("(?i)^(?:TSTART|TS|TCOMMIT|TC|TROLLBACK|TRO)(\\s.*)?$")) return List.of("// transactions: not kept yet, so TSTART and TCOMMIT do nothing");
     Matcher nw = NEW_CMD.matcher(line);
     if (nw.matches()) {
         List<String> out = new ArrayList<>();
@@ -636,6 +653,44 @@ static List<String> translateCommand(String line) {
             xout.add(xc == null ? "MXec.run(" + xv + ");" : "if (" + xc + ") { MXec.run(" + xv + "); }");
         }
         return xout;
+    }
+    Matcher opm = Pattern.compile("^(?:OPEN|O)\\s+(.*)$", Pattern.CASE_INSENSITIVE).matcher(line);
+    if (opm.matches()) {                              // OPEN name:(params):timeout:"PIPE": a file, or a command pipe that Java answers
+        List<String> oout = new ArrayList<>();
+        for (String oarg : splitArgs(opm.group(1))) {
+            List<String> oparts = splitOn(oarg.trim(), ':');
+            String devExpr = operandToJava(oparts.get(0));
+            if (devExpr == null || oparts.size() < 2) return null;
+            String oparams = oparts.get(1).trim();
+            if (oparams.startsWith("(") && oparams.endsWith(")")) oparams = oparams.substring(1, oparams.length() - 1);
+            String ocommand = null;
+            boolean ofixed = false;
+            for (String op1 : splitOn(oparams, ':')) {
+                String pt = op1.trim();
+                String ptl = pt.toLowerCase();
+                if (ptl.startsWith("command=")) {
+                    ocommand = operandToJava(pt.substring(8));
+                    if (ocommand == null) return null;
+                } else if (ptl.equals("fixed")) {
+                    ofixed = true;
+                } else if (!Set.of("wrap", "nowrap", "readonly", "nofixed").contains(ptl) && !ptl.startsWith("chset=") && !ptl.startsWith("exception=")) {
+                    return null;
+                }
+            }
+            oout.add(ocommand == null ? "MDev.openFile(" + devExpr + ", " + ofixed + ");" : "MDev.openPipe(" + devExpr + ", " + ocommand + ", " + ofixed + ");");
+        }
+        return oout;
+    }
+    Matcher clm = Pattern.compile("^(?:CLOSE|C)\\s+(.*)$", Pattern.CASE_INSENSITIVE).matcher(line);
+    if (clm.matches()) {                              // CLOSE name: ends that device
+        List<String> cout = new ArrayList<>();
+        for (String carg : splitArgs(clm.group(1))) {
+            if (findOutside(carg, ":") >= 0) return null;       // CLOSE name:(params) is not supported yet
+            String ce = operandToJava(carg);
+            if (ce == null) return null;
+            cout.add("MDev.close(" + ce + ");");
+        }
+        return cout;
     }
     Matcher ff = FOR_FOREVER.matcher(line);
     if (ff.matches()) {                               // FOR with no arguments: loop until a QUIT
@@ -699,7 +754,7 @@ public static String xecuteSourceFor(String cls, String text, String owner, Map<
 }
 static int loopCount = 0;
 static boolean lenient = false;
-static final Map<String, String> NATIVE_PACKAGES = Map.of("posix", "Posix", "zwr", "MZwr");
+static final Map<String, String> NATIVE_PACKAGES = Map.of("posix", "Posix", "zwr", "MZwr", "mz", "MZ");
 static Set<String> neededRoutines = new TreeSet<>();
 static Map<String, Integer> labelLine = new LinkedHashMap<>();
 

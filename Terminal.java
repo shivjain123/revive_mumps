@@ -14,6 +14,21 @@ public class Terminal {
     private static java.net.Socket sock = null;
     private static PushbackInputStream savedIn = null;
 
+    // READ var#n: up to n characters, fewer if the time runs out
+    public static String readN(String count, String timeout) {
+        if (MDev.active()) return MDev.readN(count, timeout);
+        int n = MValue.toNumber(count).intValue();
+        long deadline = deadlineFor(timeout);
+        StringBuilder sb = new StringBuilder();
+        while (sb.length() < n) {
+            int c = nextByte(deadline);
+            if (c == -1) break;
+            sb.append((char) c);
+        }
+        if (timeout != null) MValue.test = sb.length() == n;
+        return sb.toString();
+    }
+
     public static String zeof() { return zeof ? "1" : "0"; }
     // the second line of ZSHOW "D": who is on the other end (log.m cuts the address out of it)
     public static String zshowDevice2() {
@@ -151,6 +166,7 @@ public class Terminal {
 
     // READ var: one typed line without its Enter; on timeout, whatever was typed so far
     public static String readLine(String timeout) {
+        if (MDev.active()) return MDev.readLine(timeout);
         if (delim != null) return readDelimited(timeout);
         long deadline = deadlineFor(timeout);
         StringBuilder sb = new StringBuilder();
