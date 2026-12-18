@@ -158,6 +158,13 @@ public class MDev {
                 int k = c.indexOf("--special-files ");
                 return mime(k < 0 ? c.substring(c.lastIndexOf(' ') + 1) : c.substring(k + 16).trim());
             }
+            if (c.equals("gzip -f") || c.equals("gzip")) {        // compress what was written to the pipe
+                ByteArrayOutputStream gbo = new ByteArrayOutputStream();
+                try (GZIPOutputStream gz = new GZIPOutputStream(gbo)) {
+                    gz.write(d.written.toString().getBytes(StandardCharsets.ISO_8859_1));
+                }
+                return new String(gbo.toByteArray(), StandardCharsets.ISO_8859_1);
+            }
             if (c.startsWith("gzip -c ")) {
                 byte[] raw = Files.readAllBytes(Path.of(c.substring(8).trim()));
                 ByteArrayOutputStream bo = new ByteArrayOutputStream();
