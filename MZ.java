@@ -61,7 +61,7 @@ public class MZ {
         } catch (InvalidPathException e) {
             throw new IllegalStateException("<ZPARSE> not a valid file name: " + file);
         }
-        if (file.replace('\\', '/').endsWith("/") && !full.endsWith("/")) full += "/";
+        if (file.replace('\\', '/').endsWith("/") && !full.endsWith("/") && Files.isDirectory(Path.of(full))) full += "/";
         int slash = full.lastIndexOf('/');
         String dir = full.substring(0, slash + 1);
         String base = full.substring(slash + 1);

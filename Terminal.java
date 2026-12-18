@@ -4,10 +4,79 @@ import java.io.PushbackInputStream;
 public class Terminal {
     public static boolean echoOn = true;
     public static boolean escapeOn = false;
-    private static final PushbackInputStream IN = new PushbackInputStream(System.in, 2);
+    private static PushbackInputStream IN = new PushbackInputStream(System.in, 2);
 
     public static void echo(boolean on) { echoOn = on; }
     public static void escape(boolean on) { escapeOn = on; }
+
+    public static String delim = null;      // line ending set by USE ...:delim=..., null means Enter (CR, LF or CRLF)
+    public static boolean zeof = false;
+    private static java.net.Socket sock = null;
+    private static PushbackInputStream savedIn = null;
+
+    public static String zeof() { return zeof ? "1" : "0"; }
+    // the second line of ZSHOW "D": who is on the other end (log.m cuts the address out of it)
+    public static String zshowDevice2() {
+        String r = sock == null ? "127.0.0.1@0" : sock.getInetAddress().getHostAddress() + "@" + sock.getPort();
+        return "TOTAL=1 CURRENT=0 REMOTE=" + r;
+    }
+    public static void delim(String d) { delim = (d == null || d.isEmpty()) ? null : d; }
+
+    // serve one connection: READ comes from the browser instead of the keyboard
+    public static void attach(java.net.Socket s) throws IOException {
+        sock = s;
+        savedIn = IN;
+        IN = new PushbackInputStream(s.getInputStream(), 2);
+        zeof = false;
+        delim = null;
+    }
+
+    public static void detach() {
+        IN = savedIn;
+        sock = null;
+        zeof = false;
+        delim = null;
+    }
+
+    // next byte from the connection: -1 when the time ran out (ZEOF stays 0) or when the browser closed it (ZEOF becomes 1)
+    private static int netByte(long deadline) {
+        try {
+            if (deadline < 0) {
+                sock.setSoTimeout(0);
+            } else {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) return -1;
+                sock.setSoTimeout((int) Math.min(left, Integer.MAX_VALUE));
+            }
+            int c = IN.read();
+            if (c == -1) zeof = true;
+            return c;
+        } catch (java.net.SocketTimeoutException e) {
+            return -1;
+        } catch (IOException e) {
+            zeof = true;
+            return -1;
+        }
+    }
+
+    // READ var when a line ending is set: the line ends at that text, which is not part of the value
+    private static String readDelimited(String timeout) {
+        long deadline = deadlineFor(timeout);
+        StringBuilder sb = new StringBuilder();
+        boolean finished = false;
+        while (true) {
+            int c = nextByte(deadline);
+            if (c == -1) break;
+            sb.append((char) c);
+            if (sb.length() >= delim.length() && sb.substring(sb.length() - delim.length()).equals(delim)) {
+                sb.setLength(sb.length() - delim.length());
+                finished = true;
+                break;
+            }
+        }
+        if (timeout != null) MValue.test = finished;
+        return sb.toString();
+    }
 
     // M's X and Y start at 0; ANSI rows and columns start at 1
     public static void moveTo(String x, String y) {
@@ -27,18 +96,19 @@ public class Terminal {
 
     // the next input byte; -1 at the end of input, or when the deadline passes
     private static int nextByte(long deadline) {
+        if (sock != null) return netByte(deadline);
         try {
             if (deadline < 0) return IN.read();
             while (true) {
                 if (IN.available() > 0) return IN.read();
                 if (System.currentTimeMillis() >= deadline) return -1;
-                Thread.sleep(5);
+                java.util.concurrent.locks.LockSupport.parkNanos(5_000_000L);
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new IllegalStateException("<READ> interrupted");
+                }
             }
         } catch (IOException e) {
             throw new IllegalStateException("<READ> input error: " + e.getMessage());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("<READ> interrupted");
         }
     }
 
@@ -81,6 +151,7 @@ public class Terminal {
 
     // READ var: one typed line without its Enter; on timeout, whatever was typed so far
     public static String readLine(String timeout) {
+        if (delim != null) return readDelimited(timeout);
         long deadline = deadlineFor(timeout);
         StringBuilder sb = new StringBuilder();
         boolean finished = false;

@@ -192,6 +192,8 @@ static String atomToJava(String a) {
     if (a.equalsIgnoreCase("$ZB")) return "Terminal.zb()";
     if (a.equalsIgnoreCase("$J") || a.equalsIgnoreCase("$JOB")) return "String.valueOf(ProcessHandle.current().pid())";
     if (a.equalsIgnoreCase("$EC") || a.equalsIgnoreCase("$ECODE")) return "MValue.ecode";
+    if (a.equalsIgnoreCase("$ZEOF")) return "Terminal.zeof()";
+    if (a.equalsIgnoreCase("$ZV") || a.equalsIgnoreCase("$ZVERSION")) return "\"GT.M V6.3-000 (m2java)\"";
     if (a.equalsIgnoreCase("$X")) return "String.valueOf(MOut.col)";
     if (a.equalsIgnoreCase("$SY") || a.equalsIgnoreCase("$SYSTEM")) return "\"47\"";
     if (a.startsWith("@") || a.startsWith("^(")) {                          // @name or @name@(subs): the value of the variable whose name is held in name
@@ -486,8 +488,29 @@ static List<String> translateCommand(String line) {
         return out;
     }
     Matcher us = Pattern.compile("^(?:USE|U)\\s+(.*)$", Pattern.CASE_INSENSITIVE).matcher(line);
-    if (us.matches()) {                               // USE $PRINCIPAL:params, the terminal only for now
+    if (us.matches()) {                           // USE $PRINCIPAL:params, the terminal only for now
         String arg = us.group(1).trim();
+        if (!arg.toUpperCase().startsWith("$P")) {        // USE on a device held in a variable or $IO: only the line-ending settings are known so far
+            int dcol = findOutside(arg, ":");
+            if (dcol < 0) return null;
+            String dparams = arg.substring(dcol + 1).trim();
+            if (dparams.startsWith("(") && dparams.endsWith(")")) dparams = dparams.substring(1, dparams.length() - 1);
+            List<String> dout = new ArrayList<>();
+            for (String dp : splitOn(dparams, ':')) {
+                String dpt = dp.trim();
+                String dname = dpt.contains("=") ? dpt.substring(0, dpt.indexOf('=')).trim().toLowerCase() : dpt.toLowerCase();
+                if (dname.equals("nodelim")) {
+                    dout.add("Terminal.delim(null);");
+                } else if (dname.equals("delim")) {
+                    String de = operandToJava(dpt.substring(dpt.indexOf('=') + 1));
+                    if (de == null) return null;
+                    dout.add("Terminal.delim(" + de + ");");
+                } else if (!Set.of("nowrap", "wrap", "znoff", "zdelay", "zbfsize", "zibfsize").contains(dname)) {
+                    return null;
+                }
+            }
+            return dout;
+        }
         int colon = findOutside(arg, ":");
         if (colon < 0) return null;
         String dev = arg.substring(0, colon).trim();
@@ -582,6 +605,7 @@ static List<String> translateCommand(String line) {
             String store = storeFor(target);
             out.add(store + ".kill(MTree.key(" + jq(target) + ", \"D\"));");
             out.add(store + ".set(MTree.key(" + jq(target) + ", \"D\", \"1\"), Terminal.zshowDevice());");
+            out.add(store + ".set(MTree.key(" + jq(target) + ", \"D\", \"2\"), Terminal.zshowDevice2());");
         }
         return out;
     }
@@ -775,6 +799,14 @@ static List<String> setToJava(String argText) {
             String pn = operandToJava(pa.get(2));
             if (pk == null || pd == null || pn == null) return null;
             out.add(pst + ".set(" + pk + ", MValue.setPiece(" + pst + ".getOr(" + pk + ", \"\"), " + pd + ", " + pn + ", " + val + "));");
+            continue;
+        }
+        if (lhs.equalsIgnoreCase("$X")) {           // SET $X=n: tell the output where the cursor is
+            out.add("MOut.col = MValue.toNumber(" + val + ").intValue();");
+            continue;
+        }
+        if (lhs.equalsIgnoreCase("$ZTRAP") || lhs.equalsIgnoreCase("$ETRAP")) {      // error traps are not run yet: an error ends the request with its own message
+            out.add("// SET $ZTRAP ignored: errors end the request with their message");
             continue;
         }
         if (lhs.equalsIgnoreCase("$ECODE") || lhs.equalsIgnoreCase("$EC")) {      // SET $ECODE=text: raises that error (empty text clears it)
@@ -1129,7 +1161,7 @@ static String functionToJava(String name, String argText) {
         case "ZPARSE" -> n >= 1 && n <= 2 ? "MZ.zparse(" + j + ")" : null;
         case "ZSEARCH" -> n == 1 ? "MZ.zsearch(" + j + ")" : null;
         case "ZBITAND" -> n == 2 ? "MValue.zbitand(" + j + ")" : null;
-        case "ZTRNLNM" -> n == 1 ? "MValue.ztrnlnm(" + j + ")" : null;
+        case "ZTRNLNM" -> n >= 1 ? "MValue.ztrnlnm(" + a.get(0) + ")" : null;
         case "TR", "TRANSLATE" -> n == 2 || n == 3 ? "MValue.translate(" + j + ")" : null;
         case "F", "FIND" -> n == 2 || n == 3 ? "MValue.find(" + j + ")" : null;
         case "J", "JUSTIFY" -> n == 2 || n == 3 ? "MValue.justify(" + j + ")" : null;
