@@ -81,6 +81,7 @@ public class MZ {
         return switch (name.toLowerCase()) {
             case "cdn" -> cdn(a[0]);
             case "ctn" -> ctn(a[0]);
+            case "cdate" -> cdate(a[0]);
             default -> throw new IllegalStateException("<ZCALL> mz." + name + " is not known");
         };
     }
@@ -92,6 +93,20 @@ public class MZ {
             return String.valueOf(java.time.temporal.ChronoUnit.DAYS.between(LocalDate.of(1970, 1, 1), x) + 47117);
         } catch (RuntimeException e) {
             throw new IllegalStateException("<CDN> not a MM/DD/YYYY date: " + d);
+        }
+    }
+
+    // $$FUNC^%DATE: DD/MON/YYYY (the month as a name or a number) to a $HOROLOG day
+    public static String cdate(String d) {
+        String[] p = d.trim().split("/");
+        try {
+            int m = 0;
+            for (int i = 0; i < 12; i++) if (MONS[i].equalsIgnoreCase(p[1].trim())) m = i + 1;
+            if (m == 0) m = Integer.parseInt(p[1].trim());
+            LocalDate x = LocalDate.of(Integer.parseInt(p[2].trim()), m, Integer.parseInt(p[0].trim()));
+            return String.valueOf(java.time.temporal.ChronoUnit.DAYS.between(LocalDate.of(1970, 1, 1), x) + 47117);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException("<DATE> not a DD/MON/YYYY date: " + d);
         }
     }
 

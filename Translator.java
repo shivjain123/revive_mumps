@@ -1499,7 +1499,7 @@ static Path routineFile(String r) {
     return f;
 }
 
-static final Map<String, String> ROUTINE_FILES = Map.of("%DT", "DIDT", "%DTC", "DIDTC", "%ZOSV", "ZOSVGUX", "%ZISH", "ZISHGUX");
+static final Map<String, String> ROUTINE_FILES = Map.of("%DT", "DIDT", "%DTC", "DIDTC", "%ZOSV", "ZOSVGUX", "%ZISH", "ZISHGUX", "%DATE", "PCTDATE");
 
 static String rcls(String r) {
     return "R_" + r.replace("%", "_pct");
